@@ -1,4 +1,4 @@
-import { DEFAULT_LINEAR, DEFAULT_SPOT, LINEAR_FEE, SPOT_FEE, START_CASH, getMarket, intervalMs } from "./markets";
+import { DEFAULT_LINEAR, DEFAULT_SPOT, LINEAR_FEE, SPOT_FEE, START_CASH, fmtPx, getMarket, intervalMs } from "./markets";
 import { uid } from "./math";
 import { applyTick, openCandle, stepPrice, uniqueCandles } from "./market";
 import { closes, lastEma, rsi, atr } from "./indicators";
@@ -369,7 +369,7 @@ function executeLinear(desk: Desk, side: Side, source: Trade["source"], reason?:
   pushLog(
     desk,
     "trade",
-    `${source === "bot" ? "Bot" : "Manual"} ${side === "buy" ? "LONG" : "SHORT"} ${qty.toFixed(6)} ${desk.symbol} · ${lev}x @ ${price} · SL ${stop.toFixed(2)} TP ${take.toFixed(2)}`,
+    `${source === "bot" ? "Bot" : "Manual"} ${side === "buy" ? "LONG" : "SHORT"} ${qty.toFixed(6)} ${desk.symbol} · ${lev}x @ ${fmtPx(desk.symbol, price)} · SL ${fmtPx(desk.symbol, stop)} TP ${fmtPx(desk.symbol, take)}`,
   );
   return desk;
 }

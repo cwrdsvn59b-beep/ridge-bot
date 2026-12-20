@@ -5,10 +5,10 @@ import { dirname, join } from "node:path";
 import {
   armDesk, closePosition, emptyDesk, equity, execute, ingestTape, onNewBar, patchConfig, resetDesk, stopPrice, takePrice, upnl,
 } from "../engine/engine";
-import { LEVERAGE, STOP_LOSS } from "../engine/markets";
+import { LEVERAGE, MARKETS, MARKET_MAP, MEME, STOP_LOSS } from "../engine/markets";
 import { STRATEGY_META, strategiesFor } from "../engine/strategies";
 import type { BotConfig, Desk, Side, Tape } from "../engine/types";
-import { klines, type Net } from "./bybit";
+import { instrument, klines, type Net } from "./bybit";
 import { checkKeys, freshMirror, LIVE_MIN_TRADES, mirrorFills, unlocked, type MirrorState } from "./mirror";
 
 export const VERSION = "1.0.0";
@@ -41,7 +41,7 @@ function loadDesk(): Desk {
     ...base,
     ...saved,
     venue: "linear",
-    symbol: "BTCUSDT",
+    symbol: saved.symbol && MARKET_MAP.has(saved.symbol) ? saved.symbol : "BTCUSDT",
     interval: "1",
     candles: [],
     forming: null,
@@ -160,6 +160,7 @@ function view() {
     closes: d.candles.slice(-90).map((c) => c.c),
     report: report(d),
     options: {
+      symbols: MARKETS.map((m) => ({ id: m.symbol, label: m.base, meme: MEME.has(m.symbol), digits: m.digits })),
       strategies: strategiesFor("linear").map((id) => ({ id, label: STRATEGY_META[id].label, blurb: STRATEGY_META[id].blurb })),
       leverage: LEVERAGE,
       stops: STOP_LOSS,
@@ -258,6 +259,22 @@ export async function handle(method: string, path: string, body: Record<string, 
       if (desk.position) return [400, { error: "сначала закрой позицию" }];
       desk = { ...resetDesk(desk), feed: "bybit" };
       dirty = true;
+      return [200, view()];
+    }
+    case "/symbol": {
+      const symbol = String(body.symbol ?? "");
+      if (!MARKET_MAP.has(symbol)) return [400, { error: "этой пары нет в списке" }];
+      if (symbol === desk.symbol) return [200, view()];
+      if (desk.position) return [400, { error: "сначала закрой позицию — пара меняется только без открытой сделки" }];
+      try {
+        await instrument(symbol); // the pair must exist on Bybit
+      } catch (e) {
+        return [400, { error: `Bybit не знает пару ${symbol}: ${e instanceof Error ? e.message : e}` }];
+      }
+      const prev = desk.symbol;
+      desk = { ...desk, symbol, candles: [], forming: null, lastPrice: 0, lastBarT: 0 };
+      log(`Пара изменена: ${prev} → ${symbol}. Бот начнёт с новых свечей.`);
+      await poll();
       return [200, view()];
     }
     case "/mirror":

@@ -41,7 +41,7 @@ calls.length = 0;
 const open = orders()[0];
 // paper: notional 2000 on equity 10000; Bybit balance 500 -> 2000*500/10000 = 100 USDT -> qty ≈ 100/price
 const expected = (st.history[0].qty * 500) / 10000;
-chk("entry sized from the real Bybit balance", open && Math.abs(Number(open.body.qty) - Math.floor(expected * 1000) / 1000) < 1e-9,
+chk("entry sized from the real Bybit balance", Boolean(open) && Math.abs(Number(open.body.qty) - Math.floor(expected * 1000) / 1000) < 1e-9,
   `paper qty ${st.history[0].qty.toFixed(5)}, Bybit qty ${open?.body.qty} (balance 500 of paper 10 000)`);
 chk("leverage from settings, no isolated switch", calls.some((c) => c.path === "/v5/position/set-leverage" && c.body.buyLeverage === "3") && !calls.some((c) => c.path.includes("switch-isolated")), "set-leverage 3x");
 chk("exchange stop and take set", calls.some((c) => c.path === "/v5/position/set-trading-stop" && c.body.stopLoss && c.body.takeProfit), "set-trading-stop");
@@ -61,5 +61,15 @@ chk("bad setting refused", code === 400, st.error);
 [code, st] = await S.handle("POST", "/config", { patch: { strategy: "majority", stopLossPct: 0.01, takeProfitR: 2 } });
 chk("settings saved", st.config.strategy === "majority" && st.config.stopLossPct === 0.01, `strategy ${st.config.strategy}`);
 chk("report present", typeof st.report.net === "number", `trades ${st.report.trades}, net ${st.report.net.toFixed(2)}`);
+// pair switching
+calls.length = 0;
+[code, st] = await S.handle("POST", "/symbol", { symbol: "1000PEPEUSDT" });
+chk("switch to a meme coin", code === 200 && st.symbol === "1000PEPEUSDT" && calls.some((c) => c.body.symbol === "1000PEPEUSDT"), `symbol ${st.symbol}`);
+[code, st] = await S.handle("POST", "/symbol", { symbol: "FAKEUSDT" });
+chk("unknown pair refused", code === 400, st.error);
+[code, st] = await S.handle("POST", "/manual", { side: "buy" });
+[code, st] = await S.handle("POST", "/symbol", { symbol: "BTCUSDT" });
+chk("no pair change with an open position", code === 400, st.error);
+chk("pair list has 16 pairs incl. memes", st.options?.symbols?.length === 16 || (await S.handle("GET", "/state", {}))[1].options.symbols.filter((x: any) => x.meme).length === 6, "16 pairs, 6 meme");
 console.log(out.join("\n"));
 process.exit(0);

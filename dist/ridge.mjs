@@ -9,9 +9,28 @@ var MARKETS = [
   { symbol: "ETHUSDT", base: "ETH", quote: "USDT", digits: 2, qtyDigits: 4, vol: 1.4 },
   { symbol: "SOLUSDT", base: "SOL", quote: "USDT", digits: 3, qtyDigits: 2, vol: 0.22 },
   { symbol: "XRPUSDT", base: "XRP", quote: "USDT", digits: 4, qtyDigits: 1, vol: 2e-3 },
-  { symbol: "DOGEUSDT", base: "DOGE", quote: "USDT", digits: 5, qtyDigits: 0, vol: 4e-4 }
+  { symbol: "DOGEUSDT", base: "DOGE", quote: "USDT", digits: 5, qtyDigits: 0, vol: 4e-4 },
+  { symbol: "BNBUSDT", base: "BNB", quote: "USDT", digits: 2, qtyDigits: 2, vol: 0.6 },
+  { symbol: "ADAUSDT", base: "ADA", quote: "USDT", digits: 4, qtyDigits: 0, vol: 2e-3 },
+  { symbol: "LINKUSDT", base: "LINK", quote: "USDT", digits: 3, qtyDigits: 1, vol: 0.03 },
+  { symbol: "AVAXUSDT", base: "AVAX", quote: "USDT", digits: 3, qtyDigits: 1, vol: 0.05 },
+  { symbol: "SUIUSDT", base: "SUI", quote: "USDT", digits: 4, qtyDigits: 0, vol: 6e-3 },
+  { symbol: "LTCUSDT", base: "LTC", quote: "USDT", digits: 2, qtyDigits: 1, vol: 0.12 },
+  // meme coins; Bybit quotes the smallest ones per 1000 coins
+  { symbol: "1000PEPEUSDT", base: "1000PEPE", quote: "USDT", digits: 7, qtyDigits: 0, vol: 2e-5 },
+  { symbol: "SHIB1000USDT", base: "SHIB1000", quote: "USDT", digits: 6, qtyDigits: 0, vol: 3e-5 },
+  { symbol: "1000BONKUSDT", base: "1000BONK", quote: "USDT", digits: 6, qtyDigits: 0, vol: 2e-5 },
+  { symbol: "WIFUSDT", base: "WIF", quote: "USDT", digits: 4, qtyDigits: 0, vol: 6e-3 },
+  { symbol: "1000FLOKIUSDT", base: "1000FLOKI", quote: "USDT", digits: 5, qtyDigits: 0, vol: 6e-4 }
 ];
+var MEME = /* @__PURE__ */ new Set(["DOGEUSDT", "1000PEPEUSDT", "SHIB1000USDT", "1000BONKUSDT", "WIFUSDT", "1000FLOKIUSDT"]);
+function fmtPx(symbol, v) {
+  return v.toFixed(getMarket(symbol).digits);
+}
 var MARKET_MAP = new Map(MARKETS.map((m) => [m.symbol, m]));
+function getMarket(symbol) {
+  return MARKET_MAP.get(symbol) ?? MARKETS[0];
+}
 var INTERVALS = [
   { id: "10s", label: "10s", sec: 10 },
   { id: "1", label: "1m", sec: 60 },
@@ -777,7 +796,7 @@ function executeLinear(desk2, side, source, reason) {
   pushLog(
     desk2,
     "trade",
-    `${source === "bot" ? "Bot" : "Manual"} ${side === "buy" ? "LONG" : "SHORT"} ${qty.toFixed(6)} ${desk2.symbol} \xB7 ${lev}x @ ${price} \xB7 SL ${stop.toFixed(2)} TP ${take.toFixed(2)}`
+    `${source === "bot" ? "Bot" : "Manual"} ${side === "buy" ? "LONG" : "SHORT"} ${qty.toFixed(6)} ${desk2.symbol} \xB7 ${lev}x @ ${fmtPx(desk2.symbol, price)} \xB7 SL ${fmtPx(desk2.symbol, stop)} TP ${fmtPx(desk2.symbol, take)}`
   );
   return desk2;
 }
@@ -1369,7 +1388,7 @@ function loadDesk() {
     ...base,
     ...saved,
     venue: "linear",
-    symbol: "BTCUSDT",
+    symbol: saved.symbol && MARKET_MAP.has(saved.symbol) ? saved.symbol : "BTCUSDT",
     interval: "1",
     candles: [],
     forming: null,
@@ -1477,6 +1496,7 @@ function view() {
     closes: d.candles.slice(-90).map((c) => c.c),
     report: report(d),
     options: {
+      symbols: MARKETS.map((m) => ({ id: m.symbol, label: m.base, meme: MEME.has(m.symbol), digits: m.digits })),
       strategies: strategiesFor("linear").map((id) => ({ id, label: STRATEGY_META[id].label, blurb: STRATEGY_META[id].blurb })),
       leverage: LEVERAGE,
       stops: STOP_LOSS
@@ -1578,6 +1598,22 @@ async function handle(method, path, body) {
       if (desk.position) return [400, { error: "\u0441\u043D\u0430\u0447\u0430\u043B\u0430 \u0437\u0430\u043A\u0440\u043E\u0439 \u043F\u043E\u0437\u0438\u0446\u0438\u044E" }];
       desk = { ...resetDesk(desk), feed: "bybit" };
       dirty = true;
+      return [200, view()];
+    }
+    case "/symbol": {
+      const symbol = String(body.symbol ?? "");
+      if (!MARKET_MAP.has(symbol)) return [400, { error: "\u044D\u0442\u043E\u0439 \u043F\u0430\u0440\u044B \u043D\u0435\u0442 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435" }];
+      if (symbol === desk.symbol) return [200, view()];
+      if (desk.position) return [400, { error: "\u0441\u043D\u0430\u0447\u0430\u043B\u0430 \u0437\u0430\u043A\u0440\u043E\u0439 \u043F\u043E\u0437\u0438\u0446\u0438\u044E \u2014 \u043F\u0430\u0440\u0430 \u043C\u0435\u043D\u044F\u0435\u0442\u0441\u044F \u0442\u043E\u043B\u044C\u043A\u043E \u0431\u0435\u0437 \u043E\u0442\u043A\u0440\u044B\u0442\u043E\u0439 \u0441\u0434\u0435\u043B\u043A\u0438" }];
+      try {
+        await instrument(symbol);
+      } catch (e) {
+        return [400, { error: `Bybit \u043D\u0435 \u0437\u043D\u0430\u0435\u0442 \u043F\u0430\u0440\u0443 ${symbol}: ${e instanceof Error ? e.message : e}` }];
+      }
+      const prev = desk.symbol;
+      desk = { ...desk, symbol, candles: [], forming: null, lastPrice: 0, lastBarT: 0 };
+      log(`\u041F\u0430\u0440\u0430 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0430: ${prev} \u2192 ${symbol}. \u0411\u043E\u0442 \u043D\u0430\u0447\u043D\u0451\u0442 \u0441 \u043D\u043E\u0432\u044B\u0445 \u0441\u0432\u0435\u0447\u0435\u0439.`);
+      await poll();
       return [200, view()];
     }
     case "/mirror":
