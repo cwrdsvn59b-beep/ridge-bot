@@ -88,6 +88,15 @@ export type BotConfig = {
   stopLossPct: number;
   riskPct: number;
   takeProfitR: number;
+  /** Auto stop range (fraction of price) used when no fixed stop preset is chosen. */
+  stopMinPct?: number;
+  stopMaxPct?: number;
+  /** Target is never closer than this (fraction of price): it must pay the round-trip fee. */
+  minTargetPct?: number;
+  /** Close a trade that has not reached stop or target after this many minutes. */
+  maxHoldMin?: number;
+  /** Trend filter: only buy above / sell below the EMA of this many 1m closes (0 = off). */
+  trendEma?: number;
 };
 
 export type Desk = {

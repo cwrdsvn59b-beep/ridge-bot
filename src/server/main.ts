@@ -100,7 +100,7 @@ function withTape(d: Desk, tape: Tape): Desk {
 
 export async function poll(): Promise<void> {
   try {
-    const tape = await klines(desk.symbol, desk.interval, 200);
+    const tape = await klines(desk.symbol, desk.interval, 300);
     desk = withTape(desk, tape);
     lastOk = Date.now();
     lastErr = "";
@@ -182,6 +182,11 @@ function view() {
 const LIMITS: Record<string, [number, number]> = {
   notional: [10, 1_000_000], leverage: [1, 20], stopLossPct: [0, 0.05], takeProfitR: [0.5, 5], riskPct: [0.002, 0.03],
   minStrength: [0, 1], cooldownSec: [0, 3600], maxTrades: [1, 500], maxConsecutiveLosses: [1, 50], dailyLossLimit: [1, 1_000_000],
+  stopMinPct: [0.001, 0.05], stopMaxPct: [0.001, 0.05], minTargetPct: [0.001, 0.1], maxHoldMin: [0, 1440], trendEma: [0, 300],
+};
+export const RECOMMENDED: Partial<BotConfig> = {
+  strategy: "majority", stopLossPct: 0, takeProfitR: 1.5, cooldownSec: 300, minStrength: 0.62,
+  stopMinPct: 0.008, stopMaxPct: 0.012, minTargetPct: 0.015, maxHoldMin: 120, trendEma: 200,
 };
 function validConfig(x: Record<string, unknown>): Partial<BotConfig> | string {
   const out: Record<string, unknown> = {};
@@ -228,7 +233,7 @@ export async function handle(method: string, path: string, body: Record<string, 
   if (method !== "POST") return [404, { error: "нет такого адреса" }];
   switch (path) {
     case "/config": {
-      const v = validConfig((body.patch as Record<string, unknown>) ?? {});
+      const v = validConfig({ ...(body.recommended ? RECOMMENDED : {}), ...((body.patch as Record<string, unknown>) ?? {}) });
       if (typeof v === "string") return [400, { error: v }];
       desk = patchConfig(desk, v);
       log(`Настройки изменены: ${Object.entries(v).map(([k, x]) => `${k}=${x}`).join(", ")}`);

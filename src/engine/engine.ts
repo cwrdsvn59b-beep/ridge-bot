@@ -1,3 +1,4 @@
+import { nowMs } from "./clock";
 import { DEFAULT_LINEAR, DEFAULT_SPOT, LINEAR_FEE, SPOT_FEE, START_CASH, fmtPx, getMarket, intervalMs } from "./markets";
 import { uid } from "./math";
 import { applyTick, openCandle, stepPrice, uniqueCandles } from "./market";
@@ -7,7 +8,7 @@ import { evaluate, trendWait } from "./strategies";
 import { autoTune, entryGate } from "./filters";
 import type { BotConfig, BotLog, Desk, Side, Tape, Trade, Venue } from "./types";
 
-const MAX_CANDLES = 220;
+const MAX_CANDLES = 320; // EMA200 trend filter needs 200+ closed candles
 const MAX_HISTORY = 120;
 const MAX_LOGS = 80;
 const MAX_EQUITY = 160;
@@ -34,13 +35,13 @@ export function emptyDesk(venue: Venue): Desk {
     tradesToday: 0,
     history: [],
     logs: [],
-    equity: [{ t: Date.now(), v: START_CASH }],
+    equity: [{ t: nowMs(), v: START_CASH }],
     feed: "sim",
   };
 }
 
 function pushLog(desk: Desk, kind: BotLog["kind"], text: string): void {
-  desk.logs = [{ id: uid("log"), t: Date.now(), kind, text }, ...desk.logs].slice(0, MAX_LOGS);
+  desk.logs = [{ id: uid("log"), t: nowMs(), kind, text }, ...desk.logs].slice(0, MAX_LOGS);
 }
 
 export function equity(desk: Desk): number {
@@ -110,16 +111,16 @@ function brackets(desk: Desk, side: Side, price: number): { stop: number; take: 
   if (fixed >= FIXED_STOP_MIN) {
     dist = price * fixed;
   } else {
-    const floor = price * 0.0015;
-    const cap = price * 0.0022;
-    dist = price * 0.0018;
+    const floor = price * (desk.config.stopMinPct ?? 0.0015);
+    const cap = price * Math.max(desk.config.stopMaxPct ?? 0.0022, desk.config.stopMinPct ?? 0.0015);
+    dist = (floor + cap) / 2;
     if (last && side === "sell") dist = Math.max(dist, last.h - price + price * 0.0002);
     if (last && side === "buy") dist = Math.max(dist, price - last.l + price * 0.0002);
     dist = Math.min(cap, Math.max(floor, dist));
   }
   const r = desk.config.takeProfitR > 0 ? desk.config.takeProfitR : 1.2;
   // never aim below ~2.5x the round-trip fee, or a "win" loses money
-  const reward = Math.max(dist * r, price * 0.0028);
+  const reward = Math.max(dist * r, price * (desk.config.minTargetPct ?? 0.0028));
   if (side === "buy") return { stop: price - dist, take: price + reward, dist };
   return { stop: price + dist, take: price - reward, dist };
 }
@@ -169,7 +170,7 @@ function record(desk: Desk, trade: Trade, pnl?: number): void {
   desk.equity = [...desk.equity, { t: trade.t, v: equity(desk) }].slice(-MAX_EQUITY);
 }
 
-function utcDay(t = Date.now()): string {
+function utcDay(t = nowMs()): string {
   return new Date(t).toISOString().slice(0, 10);
 }
 
@@ -230,7 +231,7 @@ function executeSpot(desk: Desk, side: Side, source: Trade["source"], reason?: s
       notional,
       source,
       reason,
-      t: Date.now(),
+      t: nowMs(),
     };
     record(desk, trade);
     pushLog(desk, "trade", `${source === "bot" ? "Bot" : "Manual"} BUY ${qty.toFixed(6)} ${desk.symbol} @ ${price}`);
@@ -264,7 +265,7 @@ function executeSpot(desk: Desk, side: Side, source: Trade["source"], reason?: s
     pnl,
     source,
     reason,
-    t: Date.now(),
+    t: nowMs(),
   };
   record(desk, trade, pnl);
   pushLog(
@@ -305,11 +306,11 @@ function closeLinear(
     pnl,
     source,
     reason,
-    t: Date.now(),
+    t: nowMs(),
   };
   desk.position = null;
   record(desk, trade, pnl);
-  desk.lastSignalAt = Date.now();
+  desk.lastSignalAt = nowMs();
   const tag = action === "liq" ? "LIQ" : action === "stop" ? "Stop" : action === "tp" ? "TP" : "Close";
   pushLog(
     desk,
@@ -348,7 +349,7 @@ function executeLinear(desk: Desk, side: Side, source: Trade["source"], reason?:
   const qty = notional / price;
   desk.cash -= margin + fee;
   desk.position = {
-    side, qty, entry: price, margin, stop, take, risk: dist, openedAt: Date.now(),
+    side, qty, entry: price, margin, stop, take, risk: dist, openedAt: nowMs(),
     entryFee: fee, seenHi: price, seenLo: price,
   };
   const trade: Trade = {
@@ -363,7 +364,7 @@ function executeLinear(desk: Desk, side: Side, source: Trade["source"], reason?:
     notional,
     source,
     reason,
-    t: Date.now(),
+    t: nowMs(),
   };
   record(desk, trade);
   pushLog(
@@ -424,10 +425,10 @@ function flattenSpot(
     pnl,
     source,
     reason,
-    t: Date.now(),
+    t: nowMs(),
   };
   record(desk, trade, pnl);
-  desk.lastSignalAt = Date.now() + Math.max(desk.config.cooldownSec ?? 40, 12) * 1000;
+  desk.lastSignalAt = nowMs() + Math.max(desk.config.cooldownSec ?? 40, 12) * 1000;
   const tag = action === "stop" ? "Stop" : action === "tp" ? "TP" : "Flatten";
   pushLog(desk, action === "stop" ? "risk" : "settle", `${tag} ${desk.symbol} · ${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} USDT`);
 }
@@ -452,12 +453,12 @@ export function ingestTape(desk: Desk, tape: Tape): Desk {
   next.feed = tape.feed;
   if (!last) {
     next.candles = [];
-    next.forming = next.lastPrice > 0 ? openCandle(Date.now(), next.lastPrice) : null;
+    next.forming = next.lastPrice > 0 ? openCandle(nowMs(), next.lastPrice) : null;
   } else {
     const tfMs = intervalMs(next.interval);
-    if (Date.now() - last.t >= tfMs) {
+    if (nowMs() - last.t >= tfMs) {
       next.candles = candles;
-      next.forming = openCandle(Date.now(), next.lastPrice || last.c);
+      next.forming = openCandle(nowMs(), next.lastPrice || last.c);
     } else {
       next.candles = candles.slice(0, -1);
       next.forming = applyTick(last, next.lastPrice || last.c);
@@ -587,11 +588,12 @@ function maybeMaxHold(desk: Desk): Desk {
   const pos = desk.position;
   if (desk.venue !== "linear" || !pos) return desk;
   if (!pos.openedAt) {
-    desk.position = { ...pos, openedAt: Date.now() };
+    desk.position = { ...pos, openedAt: nowMs() };
     return desk;
   }
-  if (Date.now() - pos.openedAt < 5 * 60 * 1000) return desk;
-  closeLinear(desk, "bot", "max hold 5m", "close");
+  const holdMin = desk.config.maxHoldMin ?? 5;
+  if (holdMin <= 0 || nowMs() - pos.openedAt < holdMin * 60 * 1000) return desk;
+  closeLinear(desk, "bot", `max hold ${holdMin}m`, "close");
   return desk;
 }
 
@@ -679,11 +681,20 @@ export function onNewBar(desk: Desk, closed: { t: number; c?: number }): Desk {
     say(next, tapeNote(next, next.config.strategy === "trend_rsi" ? trendWait(next.candles) : "With the trend only"));
     return next;
   }
-  if (!signal.exit && Date.now() - next.lastSignalAt < next.config.cooldownSec * 1000) {
+  const trendN = next.config.trendEma ?? 0;
+  if (!signal.exit && trendN > 0) {
+    const ema = lastEma(closes(next.candles), trendN);
+    const px = next.candles[next.candles.length - 1]?.c ?? 0;
+    if (ema != null && ((signal.side === "buy" && px < ema) || (signal.side === "sell" && px > ema))) {
+      say(next, tapeNote(next, `Against the EMA${trendN} trend — skipped`));
+      return next;
+    }
+  }
+  if (!signal.exit && nowMs() - next.lastSignalAt < next.config.cooldownSec * 1000) {
     say(next, tapeNote(next, "Cooldown"));
     return next;
   }
-  next.lastSignalAt = Date.now();
+  next.lastSignalAt = nowMs();
   setBotNote(signal.reason ?? "Entering");
   pushLog(next, "signal", `${signal.side.toUpperCase()} · ${signal.reason}`);
   return execute(next, signal.side, "bot", signal.reason);
@@ -733,13 +744,13 @@ export function tickSim(desk: Desk, dtMs: number): Desk {
   let price = desk.lastPrice;
   const steps = Math.min(4, Math.max(1, Math.round(dtMs / 80)));
   for (let i = 0; i < steps; i++) price = stepPrice(m.vol, price, price, rng);
-  const next = applyPrice(desk, price, Date.now());
+  const next = applyPrice(desk, price, nowMs());
   const tfMs = intervalMs(next.interval);
   const forming = next.forming;
-  if (forming && Date.now() - forming.t >= tfMs) {
+  if (forming && nowMs() - forming.t >= tfMs) {
     const closed = { ...forming, c: next.lastPrice };
     next.candles = uniqueCandles([...next.candles, closed]).slice(-MAX_CANDLES);
-    next.forming = openCandle(Date.now(), next.lastPrice);
+    next.forming = openCandle(nowMs(), next.lastPrice);
     return onNewBar(next, closed);
   }
   return next;
@@ -778,7 +789,7 @@ export function resetDesk(desk: Desk): Desk {
     logs: [
       {
         id: uid("log"),
-        t: Date.now(),
+        t: nowMs(),
         kind: "info",
         text: `Reset ${desk.venue} desk · ${START_CASH.toLocaleString()} USDT`,
       },

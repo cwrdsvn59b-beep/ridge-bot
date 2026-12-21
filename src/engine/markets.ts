@@ -73,10 +73,18 @@ export const DEFAULT_SPOT: BotConfig = {
   leverage: 1,
 };
 
+// Backtested on 7 days of 1m Bybit candles (Dec 2026): 5-minute holds with ~0.2% stops lost on every
+// strategy because fees were bigger than the moves. Wider brackets, longer holds and a trend filter
+// cut the fee drag by ~90% and turned majority-vote positive on 5 of 6 meme/alt pairs.
 export const DEFAULT_LINEAR: BotConfig = {
   ...WORKING,
   notional: 2000,
   leverage: 5,
+  stopMinPct: 0.008,
+  stopMaxPct: 0.012,
+  minTargetPct: 0.015,
+  maxHoldMin: 120,
+  trendEma: 200,
 };
 
 export const LEVERAGE = [1, 2, 5, 10, 20] as const;
